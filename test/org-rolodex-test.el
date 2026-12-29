@@ -516,6 +516,63 @@
       (should-not (cl-find 'id-duplicate filtered
                            :key #'org-rolodex-diagnostic-code)))))
 
+(ert-deftest org-rolodex-test-validate-scopes-drawer-warnings-to-contact-props ()
+  "Duplicate-key and `+' continuation warnings apply only to contact properties."
+  (let ((clean
+         (org-rolodex-parse-entry
+          :file "/tmp/non-contact.org"
+          :pos 1
+          :level 0
+          :name "Clean Contact"
+          :tags '("contact")
+          :properties
+          '(("ID" . "00000000-0000-4000-8000-000000000050")
+            ("CREATED" . "[2026-01-01 Thu 09:00]")
+            ("CREATED" . "[2026-01-01 Thu 09:00]")
+            ("PARENTS" . "[[id:00000000-0000-4000-8000-000000000051][Parent A]]")
+            ("PARENTS+" . "[[id:00000000-0000-4000-8000-000000000052][Parent B]]")
+            ("NOTES" . "")
+            ("EMAIL" . "clean@example.org"))))
+        (flagged
+         (org-rolodex-parse-entry
+          :file "/tmp/contact-warnings.org"
+          :pos 1
+          :level 0
+          :name "Flagged Contact"
+          :tags '("contact")
+          :properties
+          '(("ID" . "00000000-0000-4000-8000-000000000053")
+            ("EMAIL+" . "extra@example.org")
+            ("EMAIL_WORK" . "first@work.example")
+            ("EMAIL_WORK" . "second@work.example")))))
+    (should-not (org-rolodex-validate-contact clean "2026-06-01"))
+    (let ((diags (org-rolodex-validate-contact flagged "2026-06-01")))
+      (should (equal (mapcar (lambda (d)
+                               (list (org-rolodex-diagnostic-severity d)
+                                     (org-rolodex-diagnostic-code d)
+                                     (org-rolodex-diagnostic-field d)))
+                             diags)
+                     '((warning property-duplicate-key "EMAIL_WORK")
+                       (warning property-plus-continuation "EMAIL+")))))
+    ;; Disabling `org-rolodex-aliases-property' excludes ROAM_ALIASES from scope.
+    (let ((alias-contact
+           (org-rolodex-parse-entry
+            :file "/tmp/alias-scope.org"
+            :pos 1
+            :level 0
+            :name "Alias Scope"
+            :tags '("contact")
+            :properties
+            '(("ROAM_ALIASES" . "\"Al\"")
+              ("ROAM_ALIASES+" . "\"Ally\"")))))
+      (should (memq 'property-plus-continuation
+                    (mapcar #'org-rolodex-diagnostic-code
+                            (org-rolodex-validate-contact alias-contact
+                                                          "2026-06-01"))))
+      (let ((org-rolodex-aliases-property nil))
+        (should-not (org-rolodex-validate-contact alias-contact
+                                                  "2026-06-01"))))))
+
 ;;; Line resolution, check-mode, and batch CI
 
 (ert-deftest org-rolodex-test-resolve-lines-check-mode-and-batch ()
@@ -602,7 +659,7 @@
                 (should (= exit-code 1))))))
       (delete-directory tmp t))))
 
-;;; Visit, drift recovery, and Org fold reveal (runs last since it loads `org')
+;;; Visit, drift recovery, and Org fold reveal (loads `org'; load-time features captured above)
 
 (ert-deftest org-rolodex-test-visit-drift-and-fold-reveal ()
   "Visiting recovers from drifted `:ID:' positions and reveals folded headings."

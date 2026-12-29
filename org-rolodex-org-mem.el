@@ -57,7 +57,9 @@
   "Return contacts from `org-mem' overlaid with live in-scope Org buffers.
 Intended as a value for `org-rolodex-source-function'.  Uses
 `org-mem-all-entries' (not `org-mem-all-id-nodes') so contacts without
-an `:ID:' property are included, and matches only local tags."
+an `:ID:' property are included, and matches only local tags.  Signals
+`org-rolodex-source-error' if `org-mem' is unavailable or
+`org-mem-await' times out."
   (unless (or (fboundp 'org-mem-all-entries)
               (require 'org-mem nil t))
     (signal 'org-rolodex-source-error

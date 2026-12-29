@@ -131,20 +131,20 @@ Entries match the `code' slot of `org-rolodex-diagnostic', for example
   "Base Org property name for contact birthdays.")
 
 ;; Matches Org 9.8.7 `org-heading-regexp' (strict ASCII space after stars).
-(defconst org-rolodex--heading-re
+(defconst org-rolodex--heading-regexp
   "^\\(\\*+\\)\\(?: +\\(.*?\\)\\)?[ \t]*$"
   "Regexp matching an Org heading line.")
 
 ;; Matches Org 9.8.7 `org-property-re'.
-(defconst org-rolodex--property-re
+(defconst org-rolodex--property-regexp
   "^[ \t]*:\\([^ \t\n:]+\\):\\(?:[ \t]+\\(.*\\)\\|[ \t]*\\)$"
   "Regexp matching an Org property line inside a drawer.")
 
-(defconst org-rolodex--verbatim-begin-re
+(defconst org-rolodex--verbatim-begin-regexp
   "^[ \t]*#\\+begin_\\(src\\|example\\|comment\\|export\\)\\(?:[ \t]\\|$\\)"
   "Regexp matching the start of a verbatim Org block.")
 
-(defconst org-rolodex--invisible-char-re
+(defconst org-rolodex--invisible-char-regexp
   "[\x00-\x08\x0a-\x1f\x7f\u00a0\u00ad\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]"
   "Regexp matching invisible format and control characters in property values.")
 
@@ -232,7 +232,7 @@ validation can report them explicitly."
   (string-trim string "[ \t\r\n]+" "[ \t\r\n]+"))
 
 (defun org-rolodex--parse-key-label (key base)
-  "Match uppercased Org property KEY against BASE prefix.
+  "Match Org property KEY case-insensitively against uppercase BASE prefix.
 Returns `(t . LABEL)' when KEY matches `BASE', `BASE_<digits>', or
 underscore-segmented `BASE_<SEGMENT>[_<SEGMENT>...][_<digits>]' (with
 an optional single trailing `+' continuation marker), or nil otherwise.
@@ -277,10 +277,9 @@ colon-delimited (`:a:b:') or space-separated (`a b') Org syntax."
 
 (defun org-rolodex-parse-birthday (raw)
   "Parse RAW birthday string into normalized ISO format, or nil if invalid.
-Accepts `[YYYY-MM-DD]', `[YYYY-MM-DD TOKEN]', `[YYYY-MM-DD TOKEN HH:MM]',
-active `<...>' timestamps, plain `YYYY-MM-DD', and yearless `--MM-DD'.
-Validates calendar dates with pure Gregorian leap-year arithmetic and
-rejects year 0 and Org repeaters."
+Accepts `[YYYY-MM-DD [TOKEN] [HH:MM]]', active `<...>' timestamps, plain
+`YYYY-MM-DD', and yearless `--MM-DD'.  Validates calendar dates with pure
+Gregorian leap-year arithmetic and rejects year 0 and Org repeaters."
   (when (stringp raw)
     (let ((s (org-rolodex--ascii-trim (substring-no-properties raw)))
           (case-fold-search nil))
@@ -408,7 +407,7 @@ pairs in drawer order."
 Only skips when a matching `#+end_<TYPE>' exists before end of buffer so
 unclosed draft blocks never swallow following contacts."
   (let ((case-fold-search t))
-    (when (looking-at org-rolodex--verbatim-begin-re)
+    (when (looking-at org-rolodex--verbatim-begin-regexp)
       (let* ((block-type (match-string-no-properties 1))
              (end-re (concat "^[ \t]*#\\+end_"
                              (regexp-quote block-type)
@@ -456,7 +455,7 @@ START is the beginning of `:PROPERTIES:' and END is the beginning of `:END:'."
     (forward-line 1)
     (let ((props nil))
       (while (< (point) end)
-        (when (looking-at org-rolodex--property-re)
+        (when (looking-at org-rolodex--property-regexp)
           (push (cons (match-string-no-properties 1)
                       (string-trim-right
                        (or (match-string-no-properties 2) "")
@@ -557,7 +556,7 @@ Returns a list of `org-rolodex-contact' structs in buffer order."
             (while (not (eobp))
               (cond
                ((org-rolodex--try-skip-verbatim-block))
-               ((looking-at org-rolodex--heading-re)
+               ((looking-at org-rolodex--heading-regexp)
                 (let* ((heading-pos (line-beginning-position))
                        (level (length (match-string-no-properties 1)))
                        (raw-rest (or (match-string-no-properties 2) ""))
@@ -658,6 +657,7 @@ callers do not re-read stale disk copies."
                                (org-rolodex--excluded-path-p entry))
                      (cond
                       ((file-directory-p entry)
+                       ;; Skip symlinked subdirectories so scanning stays inside DIR.
                        (unless (file-symlink-p entry)
                          (walk entry)))
                       ((and (file-regular-p entry)
@@ -1044,7 +1044,8 @@ international numbers and distinct extensions never collide."
 
 (defun org-rolodex--valid-url-p (string)
   "Return non-nil if STRING is a valid RFC 3986 URI.
-Requires a valid scheme and, for `http' and `https', a non-empty host."
+Rejects whitespace and requires a valid scheme plus a valid host for
+`http', `https', and `//' authority URIs."
   (let ((case-fold-search nil))
     (when (and (stringp string)
                (not (string-match-p "[ \t\r\n]" string))
@@ -1094,6 +1095,18 @@ Requires a valid scheme and, for `http' and `https', a non-empty host."
                      unless (equal va vb)
                      return (if (integerp va) (< va vb) (string< va vb)))))))
 
+(defun org-rolodex--contact-property-p (key)
+  "Return non-nil if Org property KEY belongs to the `org-rolodex' schema."
+  (or (org-rolodex--key-eq-p key "ID")
+      (org-rolodex--key-eq-p key org-rolodex-birthday-property)
+      (org-rolodex--key-eq-p key org-rolodex-aliases-property)
+      (cl-some (lambda (base)
+                 (org-rolodex--parse-key-label key base))
+               (list org-rolodex-email-property
+                     org-rolodex-phone-property
+                     org-rolodex-address-property
+                     org-rolodex-url-property))))
+
 (defun org-rolodex--validate-contact-raw (contact today-str
                                                   &optional email-map phone-map)
   "Return unfiltered validation diagnostics for CONTACT against TODAY-STR.
@@ -1102,6 +1115,9 @@ contact\\='s unique normalized emails and phones into them."
   (let* ((file (org-rolodex-contact-file contact))
          (pos (org-rolodex-contact-pos contact))
          (raw-props (org-rolodex-contact-properties contact))
+         ;; Synthesize property pairs when a contact was built via
+         ;; `org-rolodex-contact-create' without raw `:properties';
+         ;; `raw-props' gates `property-duplicate-key' below.
          (props (or raw-props
                     (append
                      (mapcar (lambda (e)
@@ -1145,38 +1161,32 @@ contact\\='s unique normalized emails and phones into them."
           (emit 'warning 'name-missing nil "Contact is missing a name")))
       (dolist (pair props)
         (let* ((key (upcase (car pair)))
+               (contact-prop-p (org-rolodex--contact-property-p key))
                (val (cdr pair))
                (trimmed (org-rolodex--ascii-trim val))
                (inv-ch (when (and (stringp val)
-                                  (string-match org-rolodex--invisible-char-re
-                                                val))
+                                  (string-match
+                                   org-rolodex--invisible-char-regexp val))
                          (aref val (match-beginning 0))))
                (visible (if inv-ch
                             (org-rolodex--ascii-trim
                              (replace-regexp-in-string
-                              org-rolodex--invisible-char-re "" val))
+                              org-rolodex--invisible-char-regexp "" val))
                           trimmed)))
-          (when (and raw-props (gethash key seen-keys))
-            (emit 'warning 'property-duplicate-key key
-                  (format "Duplicate property key %s" key)))
-          (puthash key t seen-keys)
-          (when (string-suffix-p "+" key)
-            (emit 'warning 'property-plus-continuation key
-                  (format "Property %s uses `+` continuation syntax" key)))
+          (when contact-prop-p
+            (when (and raw-props (gethash key seen-keys))
+              (emit 'warning 'property-duplicate-key key
+                    (format "Duplicate property key %s" key)))
+            (puthash key t seen-keys)
+            (when (string-suffix-p "+" key)
+              (emit 'warning 'property-plus-continuation key
+                    (format "Property %s uses `+` continuation syntax" key))))
           (when inv-ch
             (emit 'error 'property-invisible-char key
                   (format "Property %s contains invisible character U+%04X"
                           key inv-ch)))
           (if (string-empty-p trimmed)
-              (when (or (org-rolodex--key-eq-p key "ID")
-                        (org-rolodex--key-eq-p key org-rolodex-birthday-property)
-                        (org-rolodex--key-eq-p key org-rolodex-aliases-property)
-                        (cl-some (lambda (base)
-                                   (org-rolodex--parse-key-label key base))
-                                 (list org-rolodex-email-property
-                                       org-rolodex-phone-property
-                                       org-rolodex-address-property
-                                       org-rolodex-url-property)))
+              (when contact-prop-p
                 (emit 'error 'property-empty key
                       (format "Property %s is empty" key)))
             ;; Skip secondary syntax noise when only invisible chars existed.
@@ -1377,6 +1387,7 @@ Uses FALLBACK-FILE when DIAG has no `file'."
 (define-derived-mode org-rolodex-check-mode compilation-mode "Rolodex-Check"
   "Major mode for viewing `org-rolodex' validation diagnostics."
   (setq-local compilation-error-regexp-alist '(org-rolodex-check))
+  ;; Group 4 matches "warning"; nil falls back to compilation error severity.
   (setq-local compilation-error-regexp-alist-alist
               (list (list 'org-rolodex-check
                           org-rolodex-check--error-regexp
